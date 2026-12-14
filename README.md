@@ -123,6 +123,26 @@ If you want `git trim` to be able to remove the default branch, you may set the 
 git config gt.protectDefault false
 ```
 
+## Reminders after pulling
+A `post-merge` hook can tell you when a pull leaves branches ready to trim. It runs `git trim` in dry-run mode, so nothing is removed:
+
+```sh
+#!/bin/sh
+git trim --squashed --worktrees --dry-run --porcelain | awk -F'\t' '
+  $1 == "delete" {n++}
+  END {if (n) printf "git-trim: %d %s can be trimmed. Run `git trim --squashed --worktrees --dry-run` to see %s.\n", n, (n == 1 ? "branch" : "branches"), (n == 1 ? "it" : "them")}
+' >&2
+```
+
+Branches checked out in another worktree are only counted when their worktree can be removed too. Git does not run this hook when `git pull --rebase` has local commits to replay.
+
+To use it in one repository, save it as `.git/hooks/post-merge` and make it executable. With Git 2.54 or later, you can instead save it anywhere and enable it for every repository:
+
+```sh
+git config --global hook.git-trim.event post-merge
+git config --global hook.git-trim.command ~/path/to/git-trim-reminder
+```
+
 ## Disclaimer
 Some of the options in this command remove branches without warning. Once a branch is removed, it might not be recoverable. You are solely responsible when running this command.
 
