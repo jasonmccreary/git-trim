@@ -21,6 +21,7 @@ s,stale!          remove local branches without commits in the last 3 months
 q,squashed!       remove local branches already squash-merged into the current branch
 t,tracked!        remove the tracking branch from remote
 u,untracked!      remove local branches not tracking a remote branch
+w,worktrees!      remove the worktree of a branch instead of skipping the branch
 "
 
 SUBDIRECTORY_OK='Yes' . "$(git --exec-path)/git-sh-setup"
@@ -131,17 +132,73 @@ worktree_path() {
   printf '%s\n' "$worktrees" | awk -v ref="branch refs/heads/$1" '/^worktree /{path=substr($0, 10)} $0 == ref {print path; exit}'
 }
 
-skip_worktree_branch() {
+worktree_locked() {
+  printf '%s\n' "$worktrees" | awk -v ref="branch refs/heads/$1" '/^worktree /{found=0} $0 == ref {found=1} found && /^locked( |$)/ {locked=1} END {exit !locked}'
+}
+
+# Prints why a worktree should be kept, or nothing if it may be removed
+worktree_blocker() {
+  if [ "worktree $2" == "${worktrees%%$'\n'*}" ]; then
+    echo "is the main worktree"
+  elif worktree_locked "$1"; then
+    echo "is locked"
+  elif [ -d "$2" ]; then
+    (
+      unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+      cd "$2" || exit
+
+      # Git refuses to remove these even when they are clean
+      if git ls-files -s | grep -q '^160000 '; then
+        echo "contains submodules"
+      # Override status.showUntrackedFiles, otherwise untracked files could be lost
+      elif [ -n "$(git status --porcelain --untracked-files=normal --ignore-submodules=none)" ]; then
+        echo "has modified or untracked files"
+      fi
+    )
+  fi
+}
+
+# Succeeds when the branch is not, or no longer, checked out in a worktree
+release_worktree() {
   local path=$(worktree_path "$1")
+  local reason
 
   if [ -z "$path" ]; then
-    return 1
+    return 0
+  fi
+
+  if [ $remove_worktrees -eq 1 ]; then
+    reason=$(worktree_blocker "$1" "$path")
+
+    if [ -z "$reason" ]; then
+      remove_worktree "$1" "$path"
+      return
+    fi
   fi
 
   if [ $porcelain -eq 1 ]; then
     printf 'skip-worktree\t%s\t%s\n' "$1" "$path"
+  elif [ -n "$reason" ]; then
+    echo "Skipping branch $1 (worktree at $path $reason)."
   else
     echo "Skipping branch $1 (checked out in worktree at $path)."
+  fi
+
+  return 1
+}
+
+remove_worktree() {
+  if [ $dry_run -eq 0 ] && ! git worktree remove "$2" >/dev/null; then
+    failed=1
+    return 1
+  fi
+
+  if [ $porcelain -eq 1 ]; then
+    printf 'delete-worktree\t%s\t%s\n' "$1" "$2"
+  elif [ $dry_run -eq 1 ]; then
+    echo "Worktree at $2 will be removed."
+  else
+    echo "Removed worktree at $2."
   fi
 }
 
@@ -197,6 +254,7 @@ stale=0
 tracked=0
 untracked=0
 remote=0
+remove_worktrees=0
 reset=''
 current_branch=$(git symbolic-ref -q --short HEAD)
 default_branches=()
@@ -227,6 +285,7 @@ while [ $# != 0 ]; do
     --reset) reset='origin';;
     --dry-run) dry_run=1; options=$((options - 1));;
     --porcelain) porcelain=1; options=$((options - 1));;
+    --worktrees) remove_worktrees=1; options=$((options - 1));;
     --) ;;
   esac
   shift
@@ -264,7 +323,7 @@ if [ $all -eq 1 ]; then
         remove_remote_branch ${name%%/*} ${name#*/}
       fi
     else
-      skip_worktree_branch $branch && continue
+      release_worktree $branch || continue
 
       if [ $tracked -eq 1 ]; then
         remove_tracking_branch $branch
@@ -298,7 +357,7 @@ if [ $merged -eq 1 ]; then
     if [ $remote -eq 1 ]; then
       remove_remote_branch ${branch%%/*} ${branch#*/}
     else
-      skip_worktree_branch $branch && continue
+      release_worktree $branch || continue
 
       if [ $tracked -eq 1 ]; then
         remove_tracking_branch $branch
@@ -348,7 +407,7 @@ if [ $squashed -eq 1 ]; then
     if [ $remote -eq 1 ]; then
       remove_remote_branch ${branch%%/*} ${branch#*/}
     else
-      skip_worktree_branch $branch && continue
+      release_worktree $branch || continue
 
       if [ $tracked -eq 1 ]; then
         remove_tracking_branch $branch
@@ -371,7 +430,7 @@ if [ $pruned -eq 1 ]; then
   fi
 
   for branch in "${branches[@]}"; do
-    skip_worktree_branch $branch && continue
+    release_worktree $branch || continue
     remove_local_branch $branch
   done
 fi
@@ -404,7 +463,7 @@ if [ $stale -eq 1 ]; then
     if [ $remote -eq 1 ]; then
       remove_remote_branch ${branch%%/*} ${branch#*/}
     else
-      skip_worktree_branch $branch && continue
+      release_worktree $branch || continue
 
       if [ $tracked -eq 1 ]; then
         remove_tracking_branch $branch
@@ -427,7 +486,7 @@ if [ $untracked -eq 1 ]; then
 
   for branch in "${branches[@]}"; do
     if [ "$branch" != "$current_branch" ]; then
-      skip_worktree_branch $branch && continue
+      release_worktree $branch || continue
       remove_local_branch $branch
     fi
   done
@@ -455,7 +514,7 @@ if [ -n "$reset" ]; then
   fi
 
   for branch in "${branches[@]}"; do
-    skip_worktree_branch $branch && continue
+    release_worktree $branch || continue
     remove_local_branch $branch
   done
 fi

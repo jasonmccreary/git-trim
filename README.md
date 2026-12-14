@@ -37,11 +37,16 @@ git trim --all
 
 Of course, you may combine these options where appropriate. For example, `git trim --merged --stale`, would remove both local branches which have been merged with the current branch or are _stale_.
 
-There are two additional options which may also be combined with the options above: `--tracked` and `--remote`.
+There are three additional options which may also be combined with the options above: `--tracked`, `--remote`, and `--worktrees`.
 
 When the `--tracked` (or `-t`) option is used, the remote tracking branch is also removed. For example, `git trim --merged --tracked` will remove local branches merged into the current branch, and remove the remote branch it's tracking (if any). The `--reset` option never removes remote branches, even with `--tracked`.
 
 When the `--remote` (or `-r`) option is used, `git trim` will remove remote branches instead of local branches. For example, `git trim --stale --remote` will remove remote branches without commits in the last 3 months (stale local branches will not be removed).
+
+Branches checked out in another worktree are skipped by default. When the `--worktrees` (or `-w`) option is used, the worktree is removed along with its branch. For example, `git trim --squashed --worktrees` will remove local branches squash-merged into the current branch, including any checked out in a worktree. A worktree which is locked, contains submodules, or has modified or untracked files is never removed, and its branch is still skipped.
+
+> [!WARNING]
+> Removing a worktree deletes its directory, including any _ignored_ files (such as `.env`). Also, a new branch without commits is considered merged, so `git trim --merged --worktrees` will remove a worktree you just created. Use `--dry-run` first to see what would be removed.
 
 Finally, you may also append the `--dry-run` option to any `git-trim` command to simply list the branches which would be deleted instead of actually removing them.
 
@@ -50,10 +55,11 @@ For scripts, add `--porcelain` to get one tab-separated line per branch instead 
 ```
 delete<TAB><branch>
 delete-remote<TAB><remote><TAB><branch>
+delete-worktree<TAB><branch><TAB><worktree path>
 skip-worktree<TAB><branch><TAB><worktree path>
 ```
 
-For `skip-worktree`, the first two tabs separate the record type, branch name, and worktree path. The remaining text is the path and may contain tabs. Worktree paths containing newlines are unsupported.
+For `delete-worktree` and `skip-worktree`, the first two tabs separate the record type, branch name, and worktree path. The remaining text is the path and may contain tabs. Worktree paths containing newlines are unsupported.
 
 Nothing is printed when there are no branches to trim. For example, `git trim --squashed --dry-run --porcelain | awk -F'\t' '$1 == "delete" {n++} END {print n+0}'` counts the local branches that would be deleted.
 
