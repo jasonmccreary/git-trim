@@ -122,14 +122,13 @@ A `post-merge` hook can tell you when a pull leaves branches ready to trim. It r
 
 ```sh
 #!/bin/sh
-count=$(git trim --squashed --dry-run --porcelain | awk -F'\t' '$1 == "delete" || $1 == "skip-worktree" {n++} END {print n+0}')
-if [ "$count" -gt 0 ]; then
-  echo "git-trim: $count branch(es) can be trimmed. Run \`git trim --squashed --dry-run\` to see them." >&2
-fi
-exit 0
+git trim --squashed --worktrees --dry-run --porcelain | awk -F'\t' '
+  $1 == "delete" {n++}
+  END {if (n) printf "git-trim: %d %s can be trimmed. Run `git trim --squashed --worktrees --dry-run` to see %s.\n", n, (n == 1 ? "branch" : "branches"), (n == 1 ? "it" : "them")}
+' >&2
 ```
 
-Branches checked out in another worktree are counted too, so the reminder also shows up when a worktree is ready to be removed.
+Branches checked out in another worktree are only counted when their worktree can be removed too. Git does not run this hook when `git pull --rebase` has local commits to replay.
 
 To use it in one repository, save it as `.git/hooks/post-merge` and make it executable. With Git 2.54 or later, you can instead save it anywhere and enable it for every repository:
 
